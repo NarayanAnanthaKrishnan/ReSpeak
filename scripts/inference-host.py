@@ -33,6 +33,65 @@ for package in distributions():
         packages.append(f'{name}=={package.version}')
 print(', '.join(sorted(set(packages))) or 'No matching package metadata')
 """
+QWEN_WHEEL_REPORT = """
+from email.parser import Parser
+from importlib.metadata import PackageNotFoundError, distribution
+import platform
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from pip._internal.utils.compatibility_tags import get_supported
+from pip._vendor.packaging.tags import parse_tag
+
+supported = set(get_supported())
+print(f'Python {platform.python_version()}, machine {platform.machine()}, libc {platform.libc_ver()}')
+for name in ('qwen-tts', 'sox', 'tqdm', 'transformers', 'triton'):
+    try:
+        installed = distribution(name)
+        wheel = installed.read_text('WHEEL')
+    except PackageNotFoundError:
+        print(f'{name}: missing')
+        continue
+    tags = Parser().parsestr(wheel or '').get_all('Tag', [])
+    compatible = any(not parse_tag(tag).isdisjoint(supported) for tag in tags)
+    print(f'{name} {installed.version}: compatible={compatible}, WHEEL={repr(wheel)[:500]}')
+"""
+QWEN_IMPORT_REPORT = """
+import contextlib
+import io
+import hashlib
+from importlib.metadata import distribution
+from pathlib import Path
+import shutil
+import sys
+
+sink = io.StringIO()
+try:
+    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+        import soundfile
+        import torch
+        from qwen_tts import Qwen3TTSModel
+    print('Qwen import check: passed')
+except Exception as error:
+    message = str(error).replace(str(Path.home()), '~')
+    print(f'Qwen import check: {type(error).__name__}: {message[:300]}')
+    if 'libcusparseLt.so' in message:
+        library = distribution('nvidia-cusparselt-cu12').locate_file(
+            'nvidia/cusparselt/lib/libcusparseLt.so.0'
+        )
+        try:
+            stat = library.stat()
+            digest = hashlib.sha256()
+            with library.open('rb') as source:
+                for chunk in iter(lambda: source.read(8 * 1024 * 1024), b''):
+                    digest.update(chunk)
+            print(f'cuSPARSELt file: exists=True, bytes={stat.st_size}, sha256={digest.hexdigest()}')
+        except OSError as file_error:
+            print(f'cuSPARSELt file read: {type(file_error).__name__}, errno={file_error.errno}')
+        usage = shutil.disk_usage(Path.home())
+        print(f'VM disk free: {usage.free // (1024 ** 3)} GiB of {usage.total // (1024 ** 3)} GiB')
+    sys.exit(1)
+"""
 
 
 def listener(port):
@@ -105,6 +164,21 @@ def private_directory(path):
             raise ValueError(f"Restrict permissions on the directory linked from {path} to mode 0700")
         path.chmod(0o700)
     return path
+
+
+def diagnose_qwen(args):
+    runtime = args.private.parent / "qwen-native"
+    wheel = runtime / PIP_WHEEL_URL.rsplit("/", 1)[-1]
+    if wheel.stat().st_size > 3 * 1024 * 1024 or hashlib.sha256(wheel.read_bytes()).hexdigest() != PIP_WHEEL_SHA256:
+        raise ValueError("Qwen pip bootstrap wheel failed SHA-256 verification")
+    subprocess.run(
+        [runtime / ".venv/bin/python", "-I", "-B", "-c", QWEN_WHEEL_REPORT, wheel],
+        check=True, timeout=15,
+    )
+    subprocess.run(
+        [runtime / ".venv/bin/python", "-I", "-B", "-c", QWEN_IMPORT_REPORT],
+        check=False, timeout=120,
+    )
 
 
 def upload_path(server, upload_id, suffix):
@@ -231,7 +305,7 @@ def start_gateway(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["diagnose", "prepare", "deploy", "set-digest", "start"])
+    parser.add_argument("action", choices=["diagnose", "qwen-check", "prepare", "deploy", "set-digest", "start"])
     parser.add_argument("server", type=Path)
     parser.add_argument("cache", type=Path)
     parser.add_argument("private", type=Path)
@@ -246,6 +320,9 @@ def main():
         raise ValueError("Run gateway operations as the non-root runtime user")
     if args.action == "diagnose":
         diagnose(args)
+        return
+    if args.action == "qwen-check":
+        diagnose_qwen(args)
         return
     private_directory(args.server)
     if args.action == "prepare":

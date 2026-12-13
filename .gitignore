@@ -8,6 +8,16 @@
 .config/gcloud/
 credentials/
 secrets/
+.credentials
+.secrets
+credential
+credentials
+secret
+secrets
+credential.*
+credentials.*
+secret.*
+secrets.*
 application_default_credentials.json
 *service-account*.json
 *service_account*.json

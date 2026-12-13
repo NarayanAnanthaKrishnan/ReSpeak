@@ -1,49 +1,52 @@
 # First serving experiment — Qwen3-TTS on one L4
 
-**Status: proposed.** VM access, Docker GPU passthrough, package compatibility, and inference results are pending. The purpose is to select a speech runtime for the private inference gateway.
+**Status: native baseline approved and awaiting the owner's IAP session.** Runtime installation, CUDA compatibility and inference results are pending. The purpose is to select a speech runtime for the private inference gateway.
 
 ## Approval and inputs
 
 - Target `respeak-gpu-dev`, the supplied Spot `g2-standard-4` in `respeak-517419/us-east4-c`. Confirm host diagnostics and the session allowance. Verify CUDA in the native environment and later in the serving candidate. For a later container run, verify Docker GPU passthrough against an approved pinned local image with image pulls disabled for that check. [Host diagnostics](OPERATIONS.md#preflight-the-existing-vm)
 - Use one owner-recorded, consented English reference WAV with its exact transcript and two short target lines. Reuse the same reference bytes and target lines in both runtimes. Keep the transcript and audio in the private experiment directory. Approve any private transfer separately. Test each output's duration against the same clip if using footage.
-- Both arms use `Qwen/Qwen3-TTS-12Hz-0.6B-Base` at revision `5d83992436eae1d760afd27aff78a71d676296fc`, including its tokenizer assets. Cache one verified snapshot on the approved VM disk and load it by path in both arms. Hugging Face lists about **2.52 GB** for the snapshot, before any runtime images, wheels, or additional dependencies. Resolve the exact dependency locks and Docker image digests, review their licenses, and estimate the remaining download size and time before requesting approval. [Checkpoint revision](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/commit/5d83992436eae1d760afd27aff78a71d676296fc) · [Artifact listing](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/tree/main)
-- For the approval request, provide the GCP destination, total download estimate, expected allocated VM time, and compute estimate using the confirmed regional rate plus disk and network. The initial session proposal is a four-hour ceiling including setup, with a stop and review at that limit. The limit and allowance are pending approval. [Spend ledger](BUDGET.md)
+- Both arms use checkpoint `Qwen/Qwen3-TTS-12Hz-0.6B-Base` at revision `5d83992436eae1d760afd27aff78a71d676296fc`, including its tokenizer assets. Cache one verified snapshot on the approved VM disk and load it by path in both arms. Resolve and review the separate vLLM-Omni runtime lock and its download size before requesting approval for that arm. [Pinned artifact listing](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/tree/5d83992436eae1d760afd27aff78a71d676296fc)
 
 ## Native Qwen approval proposal
 
-Proposed for the observed Ubuntu 22.04 x86-64 host with Python 3.10.12, glibc 2.35, NVIDIA driver 580.196.07, and 91 GiB free on the persistent boot filesystem. No model cache directory or installed model packages were observed. Use the matched `torch==2.8.0+cu126` and `torchaudio==2.8.0+cu126` wheels from PyTorch's CUDA 12.6 index. Use `qwen-tts==0.1.1` from PyPI, which pins `transformers==4.57.3` and `accelerate==1.12.0`. Use PyTorch SDPA for the first baseline. SoX was absent. Confirm whether the WAV input path needs the binary, and review final wheel licenses and hashes before staging the lock. [PyTorch release instructions](https://pytorch.org/get-started/previous-versions/) · [CUDA compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html) · [Qwen package metadata](https://pypi.org/project/qwen-tts/0.1.1/)
+The observed VM had Ubuntu 22.04 x86-64, Python 3.10.12, glibc 2.35, NVIDIA driver 580.196.07 and 91 GiB free. The [runtime lock](../environments/qwen-native/native.lock) selects one hashed Linux wheel per package. It pins the matched PyTorch and TorchAudio `2.8.0+cu126` wheels and `qwen-tts==0.1.1`. The 12 Hz model uses the bundled tokenizer and receives the reference as decoded PCM samples. In the inspected Qwen wheel, SoX processing is used by the 25 Hz tokenizer. The Python `sox` package still probes for its binary on import. Its only published 1.5.0 artifact is a BSD-3-Clause source archive. The reviewed `setup.py` reads the README and declares the package and its dependencies. Build it with the pinned Setuptools in the runtime venv. The first smoke test will verify this path with the VM's current packages. [PyTorch releases](https://pytorch.org/get-started/previous-versions/) · [Qwen package](https://pypi.org/project/qwen-tts/0.1.1/) · [SoX Python package](https://pypi.org/project/sox/1.5.0/)
 
-The install and snapshot commands assume the reviewed Python 3.10 `native.lock` and matching wheels are staged into the private runtime wheelhouse after approval. The lock must include the full native dependency set with hashes, including the three direct requirements above. Include the independently pinned pip bootstrap wheel in the wheelhouse because the host has no `ensurepip`. The wheelhouse and lock remain pending. The serving comparison and MuseTalk have separate gates.
+The owner approved the native downloads, the two-line GPU test within a four-hour session ceiling, and the IAP transfer of the reference WAV and required text with return of the previews. Exact runtime artifact sizes total **3,620,787,726 bytes** including the SoX archive and pip bootstrap wheel. The pinned 2.52 GB checkpoint brings cold payload to about **6.14 GB**, excluding request overhead and retries. Preliminary allocated VM time is **30–90 minutes** at about **$0.21–$0.63 compute**, with a four-hour ceiling of about **$1.69 compute** at the documented public rate of `$0.423016/hour`. Disk, network and actual charges are tracked separately. [Budget](BUDGET.md) · [Pinned checkpoint](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/tree/5d83992436eae1d760afd27aff78a71d676296fc)
 
-```bash
-set -eu
-umask 077
-base="$HOME/respeak-inference"
-runtime="$base/qwen-native"
-wheelhouse="$runtime/wheelhouse"
-export HF_HUB_CACHE="$base/model-cache/huggingface/hub"
-python3.10 -m venv --without-pip "$runtime/.venv"
-python="$runtime/.venv/bin/python"
-pip_wheel="$wheelhouse/pip-26.3.1-py3-none-any.whl"
-printf '%s  %s\n' 5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb "$pip_wheel" | sha256sum -c -
-run_pip='import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("pip", run_name="__main__")'
-"$python" -I -c "$run_pip" "$pip_wheel" --isolated --disable-pip-version-check --no-input install \
-  --no-index --find-links "$wheelhouse" --only-binary=:all: --require-hashes \
-  -r "$wheelhouse/native.lock"
-"$python" -I -c "$run_pip" "$pip_wheel" check
-"$python" - <<'PY'
-from huggingface_hub import snapshot_download
+### Stage the approved files over owner-operated IAP
 
-print(snapshot_download(
-    repo_id="Qwen/Qwen3-TTS-12Hz-0.6B-Base",
-    revision="5d83992436eae1d760afd27aff78a71d676296fc",
-))
-PY
+In the owner's Windows PowerShell, use the existing [IAP preflight](OPERATIONS.md#preflight-the-existing-vm). After `Status` shows `RUNNING`, run the baseline from the repository root. The command assumes the owner has verified the VM host key. VM lifecycle actions and the gateway smoke test follow the [operations runbook](OPERATIONS.md).
+
+```powershell
+Set-Location D:\reSpeak
+.\scripts\inference.ps1 Status
+.\scripts\inference.ps1 QwenBaseline
 ```
 
-For a cold cache, budget roughly **3.6–4.2 GB** for the Python/CUDA wheels and **2.52 GB** for the checkpoint, or **6.1–6.7 GB** in total. The verified PyTorch 3.12 wheel header and CUDA dependency listings account for about 3.37 GB of that estimate. The final Python 3.10 lock will refine the total. Reserve additional disk space for unpacked wheels and the installed environment. Preliminary allocated VM time for the native setup and first WAV is **30–90 minutes**, roughly **$0.21–$0.63** for compute at the public `us-east4` Spot rate of `$0.423016/hour`, with a proposed four-hour ceiling of **$1.69 compute**. Disk and network are separate. Bandwidth, wall time, and billed rate remain unmeasured. [CUDA 12.6 wheel index](https://download.pytorch.org/whl/cu126/torch/) · [Pinned checkpoint](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/commit/5d83992436eae1d760afd27aff78a71d676296fc) · [Regional Spot pricing](https://cloud.google.com/spot-vms/pricing?hl=en)
+`QwenBaseline` prints the run ID, stages public setup files and then transfers only the approved reference WAV and transcript. The [VM script](../environments/qwen-native/run-baseline.sh) runs as the non-root owner. It bootstraps pip from a separately verified wheel, installs the hash-pinned packages, builds the reviewed SoX wrapper, runs `pip check`, and verifies the SHA-256 of both safetensors files from the pinned model snapshot. It checks and imports CUDA dependencies before loading Qwen. The PowerShell command gives the remote operation a 110-minute timeout. The owner tracks total allocated time through shutdown.
 
-For the separately approved input transfer, use the existing IAP connection to `respeak-gpu-dev` and store the consented reference WAV and transcript in `~/respeak-inference/private/qwen-native/<run-id>/`. Use the same owner-only directory for target text and output WAVs. Keep the checkpoint under the model cache. Record WAV validation, latency, sampled peak VRAM, playback quality, and memory release before wiring speech serving.
+The same script locks the GPU before setup and checks that there is a single idle L4 immediately before generation. The [native runner](../scripts/qwen-phase1-baseline.py) loads the local snapshot using BF16 and SDPA, sets PyTorch seed `0`, and allows up to 512 generated tokens per line. It saves both WAVs after they decode. The VM script prints process startup, per-line generation time and duration, PyTorch peak allocation and reservation, device VRAM sampled every 250 ms, and return to 0 MiB. Leave additional GPU work paused if the final idle check fails.
+
+### Review and return the speech previews
+
+The owner command returns both WAVs to `private/phase1-prepared/<run-id>/` using separate SCP transfers, including with gcloud's bundled PuTTY. Listen for complete words, intelligible pronunciation, voice similarity and natural pacing. The local normalized footage has 6.72 seconds available. Record which previews fit using their measured durations. Save playback notes and metrics without media or reference text in the report.
+
+After an interruption, run `./scripts/inference.ps1 QwenBaseline -Resume` from Windows PowerShell. It checks the most recent local run ID over IAP and retrieves a completed pair and its available metrics. If the pair is incomplete, it stages a fresh private run and reuses the existing VM environment and cache. The first interrupted local session had no previews available when Windows restarted.
+
+Run `./scripts/inference.ps1 QwenCheck` from Windows PowerShell to inspect the installed wheel tags and perform an import-only smoke check of `soundfile`, `torch`, and `Qwen3TTSModel` over IAP. The smoke check does not access the reference media or transcript. Its failure report includes only the exception type and a bounded message. For a cuSPARSELt load error, it also reads and hashes that installed shared library and reports VM disk space. If `tqdm`, `transformers`, or `triton` lacks `WHEEL` metadata, the baseline runner force-reinstalls only those three exact hash-pinned wheels before `pip check`. It also verifies the cuSPARSELt library against the pinned wheel's uncompressed file size and CRC32, force-reinstalling only that hash-pinned package if either check fails. These targeted repairs avoid rebuilding the rest of the runtime or downloading the model again.
+
+To retrieve a specific completed run, use its printed run ID. This command transfers the existing files without repeating inference.
+
+```powershell
+$runId = 'REPLACE_WITH_RUN_ID'
+$run = "respeak-inference/private/qwen-native/$runId"
+$local = Join-Path 'private/phase1-prepared' $runId
+$scope = @('--project=respeak-517419', '--zone=us-east4-c', '--tunnel-through-iap', '--strict-host-key-checking=yes')
+gcloud compute scp "respeak-gpu-dev:$run/preview/short.wav" "respeak-gpu-dev:$run/preview/long.wav" $local @scope
+```
+
+Use the [owner shutdown procedure](OPERATIONS.md) when the approved session ends. After local retrieval and any approved comparisons are complete, delete the exact owner-only VM run directory and any local private outputs the owner elects to delete.
 
 ## Run sequence after approval
 
