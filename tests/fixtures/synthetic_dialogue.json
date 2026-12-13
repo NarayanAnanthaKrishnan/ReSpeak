@@ -1,0 +1,8 @@
+{
+  "fixture_type": "synthetic-text-only",
+  "reference_transcript": "The blue notebook is on the kitchen table.",
+  "target_scripts": [
+    "Please bring the notebook to the window.",
+    "We can pack the books before the rain starts."
+  ]
+}

@@ -1,0 +1,10 @@
+# ReSpeak agent instructions
+
+- Read [context.md](context.md) in full, inspect Git state, and read official upstream documentation before changing code. Use pinned revisions and verify license terms for code, checkpoints, assets, and dependencies before integrating them.
+- Work through one phase at a time. Plan and test the current phase, update [status](docs/STATUS.md) and [decisions](docs/DECISIONS.md), and stop at the phase gate. Report commands, outcomes, measured metrics and costs, blockers, and untested assumptions.
+- Develop on Windows. Keep the frontend, application logic, orchestration, user authentication, consent records, database, and inference credentials in the local application plane. Follow [the architecture](docs/ARCHITECTURE.md) for the boundary.
+- Run model inference only on the approved GCP host. Deploy the gateway and isolated workers independently of the application. Publish only the gateway on VM loopback through owner-operated SSH over IAP. Schedule one GPU job at a time and verify GPU memory release before admitting the next.
+- Get explicit owner approval before provisioning, starting, stopping, resizing, deleting, or exposing cloud resources, buying credits, enabling paid APIs, installing privileged packages, downloading gated weights, or transferring private media. Ask before large downloads or model runs and give expected runtime, spend, and destination. Keep authentication owner-operated. Respect sandbox controls.
+- Inspect upstream install scripts before running them and keep any patches separate. Use least privilege and run model code as a non-root user. Keep credentials, private media, and derived voice representations out of Git, logs, and shared artifacts.
+- Preserve explicit consent, render approval, visible AI labeling, private storage, and deletion. Label synthetic fixtures. Keep real GPU smoke tests opt-in and report measured results only.
+- Keep changes small, review diffs, and preserve unrelated edits. The owner approves public releases.

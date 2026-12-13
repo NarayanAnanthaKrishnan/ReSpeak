@@ -1,0 +1,10 @@
+{
+  "project": "respeak-517419",
+  "zone": "us-east4-c",
+  "instance": "respeak-gpu-dev",
+  "gatewayPort": 8000,
+  "localPort": 8080,
+  "serverPath": "respeak-inference/server",
+  "cachePath": "respeak-inference/model-cache",
+  "privatePath": "respeak-inference/private"
+}

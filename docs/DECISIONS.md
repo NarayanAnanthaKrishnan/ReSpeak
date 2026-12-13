@@ -1,0 +1,17 @@
+# Decisions
+
+| Date | Decision | Alternatives and rationale |
+|---|---|---|
+| 2026-12-11 | Windows is the development and application host. GCP is the sole inference host. | The earlier remote development workflow would tie local iteration to GPU VM uptime. Keeping editing and CPU tests local lets us leave the VM off between approved sessions. |
+| 2026-12-11 | Compare native Qwen and vLLM-Omni before choosing a speech default. Serve MuseTalk and LatentSync through an asynchronous lip-sync contract, gated on each worker's feasibility. | The two speech runtimes need comparable output and resource measurements. The common video route handles work that can outlast a single speech request. |
+| 2026-12-11 | Reach one private Dockerized inference gateway on VM loopback through owner-operated SSH over IAP. Keep the application and its database on Windows. | A single gateway enforces media limits and owns the L4 scheduler. Windows retains user authority and durable state. |
+| 2026-12-11 | Run one GPU job at a time and verify memory release at worker exit. | The L4 has a shared VRAM budget. Measure cold startup and VRAM before considering idle warm workers or concurrency. |
+| 2026-12-11 | Close Phase Zero on local readiness. Start Phase One after approval of the GCP host, access, and spend. | Waiting for a GPU before completing the scaffold would delay CPU work. When GCP capacity is pending, continue local development with synthetic fixtures and keep real inference pending. |
+| 2026-12-11 | Use a manually prepared reference transcript for the first slice. | Automatic transcription adds a model and runtime. An exact manual transcript is enough to establish the speech and lip-sync baselines. |
+| 2026-12-13 | Use `respeak-gpu-dev` in `us-east4-c` with VM `127.0.0.1:8000` forwarded to Windows `127.0.0.1:8080`. Authenticate health and registry routes as well as future inference routes. | Matches the approved IAP topology. Only the local client holds the raw credential, and the VM loads its digest on startup. |
+| 2026-12-13 | Stage the first gateway smoke release in a non-root Python 3.10-compatible virtual environment and retain independent Docker packaging. | The owner preflight found Python 3.10.12 without `ensurepip` or Docker. A hash-verified pip wheel bootstraps the isolated gateway from public CPU wheels without a system package install. |
+| 2026-12-13 | Activate verified inference releases via a symlink on the persistent boot filesystem. Retain prior releases and keep the cache outside the server tree. | An upload, dependency, or preemption failure during staging leaves the active release pointer alone. The observed Spot action is `STOP`. Owner deletion remains subject to the boot disk's `autoDelete` policy. |
+| 2026-12-13 | Transfer the gateway verification digest using the existing IAP SCP workflow. Use tunnel flags supported by OpenSSH and Plink. | The owner connected through gcloud's bundled Plink, but the digest supplied through SSH stdin failed validation. SCP already worked for deployment and keeps the digest out of the SSH command line. |
+| 2026-12-13 | Use a Windows loopback port override for the live gateway smoke test when the configured port is occupied. | `AgentService` occupied Windows port `8080`. The owner verified the same VM listener on `127.0.0.1:8000` with an IAP forward on local port `18080`. |
+
+See the [spend ledger](BUDGET.md) for the pending budget and [model inventory](../MODEL_LICENSES.md) for the pending license decisions.
